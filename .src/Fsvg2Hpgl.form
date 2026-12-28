@@ -1,0 +1,159 @@
+# Gambas Form File 3.0
+
+{ Form Form
+  MoveScaled(0,0,83,75)
+  Resizable = False
+  { FileBox1 FileBox
+    MoveScaled(2,2,51,5)
+  }
+  { CbZeroMoves CheckBox
+    MoveScaled(10,16,38,2)
+    Text = ("Eliminate Zero Distance Moves")
+  }
+  { CbPenChange CheckBox
+    MoveScaled(10,19,38,2)
+    Text = ("Optimize Pen Changes")
+  }
+  { CbMovements CheckBox
+    MoveScaled(10,22,38,2)
+    Text = ("Optimize Pen Movements")
+  }
+  { cbUnits ComboBox
+    MoveScaled(15,26,38,4)
+  }
+  { Label1 Label
+    MoveScaled(1,26,15,4)
+    Text = ("Drawing Units")
+  }
+  { PictureBox1 PictureBox
+    MoveScaled(39,48,1,1)
+  }
+  { pbPreview PictureBox
+    MoveScaled(1,31,81,43)
+    Background = &HFFFFFF
+    Expand = True
+    Stretch = True
+    Border = Border.Plain
+  }
+  { BtAnalyze Button
+    MoveScaled(2,8,15,5)
+    Enabled = False
+    Text = ("Analyze")
+  }
+  { Frame1 Frame
+    MoveScaled(54,1,11,28)
+    Text = ("Pens")
+    { Label2 Label
+      MoveScaled(2,3,2,3)
+      Text = ("1")
+    }
+    { PPen1 Panel
+      MoveScaled(5,3,4,3)
+      Background = &HFFFFFF
+      Border = Border.Plain
+    }
+    { Label3 Label
+      MoveScaled(2,6,2,3)
+      Text = ("2")
+    }
+    { Label4 Label
+      MoveScaled(2,9,2,3)
+      Text = ("3")
+    }
+    { Label5 Label
+      MoveScaled(2,12,2,3)
+      Text = ("4")
+    }
+    { Label6 Label
+      MoveScaled(2,15,2,3)
+      Text = ("5")
+    }
+    { Label7 Label
+      MoveScaled(2,18,2,3)
+      Text = ("6")
+    }
+    { Label8 Label
+      MoveScaled(2,21,2,3)
+      Text = ("7")
+    }
+    { Label9 Label
+      MoveScaled(2,24,2,3)
+      Text = ("8")
+    }
+    { PPen2 Panel
+      MoveScaled(5,6,4,3)
+      Background = &HFFFFFF
+      Border = Border.Plain
+    }
+    { PPen3 Panel
+      MoveScaled(5,9,4,3)
+      Background = &HFFFFFF
+      Border = Border.Plain
+    }
+    { PPen4 Panel
+      MoveScaled(5,12,4,3)
+      Background = &HFFFFFF
+      Border = Border.Plain
+    }
+    { PPen5 Panel
+      MoveScaled(5,15,4,3)
+      Background = &HFFFFFF
+      Border = Border.Plain
+    }
+    { PPen6 Panel
+      MoveScaled(5,18,4,3)
+      Background = &HFFFFFF
+      Border = Border.Plain
+    }
+    { PPen7 Panel
+      MoveScaled(5,21,4,3)
+      Background = &HFFFFFF
+      Border = Border.Plain
+    }
+    { PPen8 Panel
+      MoveScaled(5,24,4,3)
+      Background = &HFFFFFF
+      Border = Border.Plain
+    }
+  }
+  { Frame2 Frame
+    MoveScaled(66,1,16,12)
+    Text = ("Plot Size")
+    { TbPlotWidth TextBox
+      MoveScaled(1,4,8,3)
+    }
+    { tbPlotHeight TextBox
+      MoveScaled(1,8,8,3)
+    }
+    { Label10 Label
+      MoveScaled(10,4,5,3)
+      Text = ("Wide")
+    }
+    { Label11 Label
+      MoveScaled(10,8,5,3)
+      Text = ("High")
+    }
+  }
+  { TmrStatus #Timer
+    #MoveScaled(42,18)
+  }
+  { Label12 Label
+    MoveScaled(128,39,4,1)
+  }
+  { LblCount Label
+    MoveScaled(66,14,16,3)
+  }
+  { BtGenerate Button
+    MoveScaled(20,8,15,5)
+    Enabled = False
+    Text = ("Generate HPGL")
+  }
+  { BtCancel Button
+    MoveScaled(38,8,15,5)
+    Enabled = False
+    Text = ("Cancel")
+  }
+  { LblTime Label
+    MoveScaled(66,17,16,3)
+  }
+}

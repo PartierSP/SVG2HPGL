@@ -1,0 +1,632 @@
+' Gambas class file
+
+Use "gb.xml"
+Use "gb.db2"
+Use "gb.db2.sqlite3"
+
+Public db As New Connection
+Public sFile As New XmlReader
+Public oFile As File
+
+Private iCurX As Integer
+Private iCurY As Integer
+Private iPenState As Integer '0 = Up
+                             '1 = Down
+Private iPen As Integer
+Private iScale As Integer
+Private iWidth As Integer
+Private iHeight As Integer
+Private fViewBox As Float[]
+Private iLocCount As Integer
+Private bCancel As Boolean
+Private iTime As Date
+
+Public Sub Form_Open()
+
+  'Prep the Form
+  FileBox1.filter = ["*.svg", "Scalable Vector Graphics"]
+  cbUnits.Add("Automatic")
+  cbUnits.Add("Millimeters")
+  cbUnits.Add("Inches")
+  cbUnits.Add("Pixels")
+  
+  Debug Application.Path
+
+  'Connect to SQLite3 database
+  Try db.Close() 
+  db.Type = "sqlite3"
+  db.Host = Application.Path
+  db.Name = "svg2hpgl.sqlite"
+  Try db.Open 
+  If Error Then 
+    Debug Error.Text
+    Debug "If database is missing, create the database manually with sqlite3 and add a table."
+  Endif
+  
+  'Dump old data
+  db.Exec("DROP TABLE IF EXISTS Paths")
+  db.Exec("DROP TABLE IF EXISTS PathData")
+  db.Exec("DROP TABLE IF EXISTS Pens")
+  db.Exec("DROP TABLE IF EXISTS Debug")
+  
+  'Create all required tables
+  db.Exec("CREATE TABLE IF NOT EXISTS Settings (Name STRING(10) UNIQUE, Value STRING(20), PRIMARY KEY(Name ASC))")
+  db.Exec("CREATE TABLE IF NOT EXISTS Paths (Pathid INTEGER PRIMARY KEY AUTOINCREMENT, Pen INTEGER, StartX INTEGER, StartY INTEGER, LineType INTEGER, Executed INTEGER)")
+  db.Exec("CREATE TABLE IF NOT EXISTS PathData (PDataid INTEGER PRIMARY KEY AUTOINCREMENT, Pathid INTEGER, X INTEGER, Y INTEGER)")
+  db.Exec("CREATE TABLE IF NOT EXISTS Pens (Number INTEGER PRIMARY KEY AUTOINCREMENT, Colour INTEGER)")
+  db.Exec("CREATE TABLE IF NOT EXISTS Debug (Pathid INTEGER, Data STRING, PRIMARY KEY(Pathid))")
+  
+  'Grab saved settings
+  Try CbZeroMoves.Value = Val(GetDBSetting("OptZero"))
+  Try CbPenChange.Value = Val(GetDBSetting("OptPens"))
+  Try CbMovements.Value = Val(GetDBSetting("OptMove"))
+  
+  'Set other starting values
+  iPen = 0
+  iScale = 1
+  iWidth = 0
+  iHeight = 0
+
+End
+
+Public Sub FileBox1_Change()
+
+  Try pbPreview.Picture = Picture.Load(FileBox1.Value)
+  Try sFile.Open(Str(FileBox1.Value))
+  If Error Then 
+    Message.Error("Error opening file.")
+    Debug FileBox1.Value
+    BtAnalyze.Enabled = False
+  Else 
+    BtAnalyze.Enabled = True
+  Endif
+
+End
+
+Public Sub CbZeroMoves_Click()
+
+  If CbZeroMoves.Value = True Then 
+    db.Exec("INSERT OR REPLACE INTO Settings (Name, Value) VALUES (\"OptZero\", 1)")
+  Else 
+    db.Exec("INSERT OR REPLACE INTO Settings (Name, Value) VALUES (\"OptZero\", 0)")
+  Endif
+
+End
+
+Public Sub CbPenChange_Click()
+
+  If CbPenChange.Value = True Then 
+    db.Exec("INSERT OR REPLACE INTO Settings (Name, Value) VALUES (\"OptPens\", 1)")
+  Else 
+    db.Exec("INSERT OR REPLACE INTO Settings (Name, Value) VALUES (\"OptPens\", 0)")
+  Endif
+
+End
+
+Public Sub CbMovements_Click()
+
+  If CbMovements.Value = True Then 
+    db.Exec("INSERT OR REPLACE INTO Settings (Name, Value) VALUES (\"OptMove\", 1)")
+  Else 
+    db.Exec("INSERT OR REPLACE INTO Settings (Name, Value) VALUES (\"OptMove\", 0)")
+  Endif
+
+End
+
+Public Sub BtAnalyze_Click()
+
+  Dim sAttribute As String
+  Dim sAttName As String
+  Dim iPen As Integer
+  Dim sData As String
+  Dim Rs As Result
+  Dim i As Integer
+  
+  BtAnalyze.Enabled = False
+  BtGenerate.Enabled = False
+  BtCancel.Enabled = True
+  TmrStatus.Enabled = True
+  bCancel = False
+  iTime = Time
+  
+  Do While True
+    Try sFile.Read()
+    If sFile.Eof Or bCancel = True Then 
+      BtAnalyze.Enabled = True
+      Break
+    Endif 
+    Select Case sFile.Node.Name
+      Case "svg"
+        For Each sAttribute In sFile.Node.Attributes
+          sAttName = sFile.Node.Name
+          Select Case sAttName
+            Case "width"
+              If InStr(sAttribute, "mm") Then 
+                cbUnits.Index = 1
+                sAttribute = Left(sAttribute, -2)
+                iWidth = Val(sAttribute) * 40 'Convert to plotter units
+                TbPlotWidth.Text = Int(Val(sAttribute) / 25.4 * 8 + 0.5) / 8
+              Else If InStr(sAttribute, "in") Then 
+                cbUnits.Index = 2
+                sAttribute = Left(sAttribute, -2)
+                iWidth = Val(sAttribute) * 1016 'Convert to plotter units
+                TbPlotWidth.Text = sAttribute
+              Else 
+                'No units found, assuming 254DPI (0.1mm/pixel)
+                cbUnits.Index = 3
+                iWidth = Val(sAttribute) * 4
+                TbPlotWidth.Text = Int(Val(sAttribute) / 2.54 * 8 + 0.5) / 8
+              Endif
+            Case "height"
+              If InStr(sAttribute, "mm") Then 
+                cbUnits.Index = 1
+                sAttribute = Left(sAttribute, -2)
+                iHeight = Val(sAttribute) * 40 'Convert to plotter units
+                tbPlotHeight.Text = Int(Val(sAttribute) / 25.4 * 8 + 0.5) / 8
+              Else If InStr(sAttribute, "in") Then 
+                cbUnits.Index = 2
+                sAttribute = Left(sAttribute, -2)
+                iHeight = Val(sAttribute) * 1016 'Convert to plotter units
+                tbPlotHeight.Text = sAttribute
+              Else 
+                'No units found, assuming 254DPI (0.1mm/pixel)
+                cbUnits.Index = 3
+                iHeight = Val(sAttribute) * 4 'Convert to plotter units
+                tbPlotHeight.Text = Int(Val(sAttribute) / 2.54 * 8 + 0.5) / 8
+              Endif
+            Case "viewBox"
+               fViewBox = Split(sAttribute, " ")
+            Case "fill"
+              i = AddPen(sAttribute)
+              If i <> -1 Then 
+                iPen = i
+              Endif
+            Case "stroke"
+              i = AddPen(sAttribute)
+              If i <> -1 Then 
+                iPen = i
+              Endif
+          End Select
+        Next
+        'Calculate 1:1 Scaling
+        iScale = iWidth / (fViewBox[2] - fViewBox[0]) + 0.5
+        If (Int(iHeight / (fViewBox[3] - fViewBox[1]) + 0.5)) < iScale Then 
+          iScale = iHeight / (fViewBox[3] - fViewBox[1]) + 0.5
+        Endif
+      Case "path"
+        For Each sAttribute In sFile.Node.Attributes
+          sAttName = sFile.Node.Name
+          Select Case sAttName
+            Case "fill"
+              i = AddPen(sAttribute)
+              If i <> -1 Then 
+                iPen = i
+              Endif
+            Case "stroke"
+              i = AddPen(sAttribute)
+              If i <> -1 Then 
+                iPen = i
+              Endif
+            Case "d"
+              sData = sAttribute
+          End Select
+        Next 
+        Rs = db.Exec("INSERT INTO Paths (Pen, Executed) VALUES (" & iPen & ", 0) RETURNING Pathid")
+        Rs.MoveFirst 'Is this needed? There should only be one row returned unless complete failure.
+        db.Exec("INSERT INTO Debug (Pathid, Data) VALUES (" & Rs["Pathid"] & ", \"" & sData & "\")")
+        ExtractPath(sData, Rs["Pathid"])
+    End Select
+    Wait 0
+  Loop
+  
+  If bCancel = False Then 
+    BtGenerate.Enabled = True
+  Endif 
+  BtCancel.Enabled = False
+  TmrStatus.Enabled = False
+  
+End
+
+Public Sub TbPlotWidth_GotFocus()
+
+  TbPlotWidth.Enabled = False
+
+End
+
+Public Sub TbPlotWidth_LostFocus()
+
+  TbPlotWidth.Enabled = True
+
+End
+
+Public Sub tbPlotHeight_GotFocus()
+
+  tbPlotHeight.Enabled = False
+
+End
+
+Public Sub tbPlotHeight_LostFocus()
+
+  tbPlotHeight.Enabled = True
+
+End
+
+Public Sub TmrStatus_Timer()
+
+ 
+  LblCount.Text = "Points: " & Str(iLocCount)
+  LblTime.Text = "Time: " & Format(Time(Time(Now) - iTime), "nn:ss")
+  TmrStatus.Enabled = True
+
+End
+
+Public Sub BtGenerate_Click()
+
+  Dim Rs As Result
+  Dim sSql As String
+  Dim iCurPen As Integer
+  Dim iPath As Integer
+  Dim bFirst As Boolean
+  Dim bPenDone As Boolean
+  Dim iPensToRun As Integer
+  
+  BtAnalyze.Enabled = False
+  BtGenerate.Enabled = False
+  BtCancel.Enabled = True
+  Wait 0
+
+  oFile = Open Left(FileBox1.Value, -3) & "hpgl" For Write Create
+  
+  iCurX = 0
+  iCurY = 0
+  iPen = 0
+  Print #oFile, "BP;INPUSP0PU0,0IP0,0," & Str(iWidth) & "," & Str(iHeight) 
+  
+  'If we are not optomizing pen changes, then we can do one sweep through all the paths, or we need to do a sweep for each pen.
+  If CbPenChange.Value = True Then
+    iPensToRun = 8
+  Else 
+    iPensToRun = 1
+  Endif
+  
+  For iCurPen = 1 To iPensToRun
+    bPenDone = False
+    While (bPenDone = False)
+      
+      Wait 0
+      
+      sSql = "SELECT Pathid, Pen, StartX, StartY, Executed"
+      If CbMovements.Value = True Then 
+        sSql = sSql & ", SQRT((StartX-" & Str(iCurX) & ")*(StartX-" & Str(iCurX) & ")+((StartY-" & Str(iCurY) & ")*(StartY-" & Str(iCurY) & "))) AS CalDist"
+      Endif
+      sSql = sSql & " FROM Paths WHERE"
+      If CbPenChange.Value = True Then 
+        sSql = sSql & " Pen = " & Str(iCurPen) & " AND"
+      Endif
+      sSql = sSql & " Executed=0"
+      If CbMovements.Value = True Then 
+        sSql = sSql & " ORDER BY CalDist"
+      Endif
+      
+      Rs = db.Exec(sSql)
+      
+      'Check if no path was found to draw
+      If Rs.Count = 0 Then
+        bPenDone = True
+        Break 
+      Endif
+      
+      'Mark this path as executed so we don't repeat it.
+      db.Exec("UPDATE Paths SET Executed=1 WHERE Pathid=" & Str(Rs["Pathid"]))
+      
+      'Check if we have the correct pen
+      If Rs["Pen"] <> iPen Then
+        iPen = Rs["Pen"]
+        Print #oFile, "SP" & Str(Rs["Pen"])
+      Endif
+      
+      'Move to the path starting posistion and then lower the pen.
+      If Rs["StartX"] = iCurX And Rs["StartY"] = iCurY Then 
+        Print #oFile, "PD";
+        iPenState = 1
+      Else 
+        Print #oFile, "PU" & Str(Rs["StartX"]) & "," & Str(iHeight - Rs["StartY"]) & "PD";
+        iPenState = 1
+      Endif
+      iPath = rs["Pathid"]
+      Rs = db.Exec("SELECT * FROM PathData WHERE Pathid=" & iPath & " ORDER BY PDataid ")
+      bFirst = True
+      While (Rs.Available)
+        If bFirst = True Then
+          bFirst = False
+        Else 
+          Print #oFile, ",";
+        Endif
+        Print #oFile, Str(Rs["X"]) & "," & Str(iHeight - Rs["Y"]);
+        Rs.MoveNext
+      Wend
+      Print #oFile, ";"
+  
+      iCurX = Rs["X"]
+      iCurY = Rs["Y"]
+    Wend 
+  Next
+  
+  'We are done.  Finish the HPGL file.
+  Print #oFile, "SP0PU0,0IN;"
+  
+  Close #oFile
+  
+  BtAnalyze.Enabled = True
+  BtGenerate.Enabled = True
+  BtCancel.Enabled = False
+  
+End
+
+Public Sub BtCancel_Click()
+
+  bCancel = True
+
+End
+
+
+''''''''''''''''''''''''''''
+'                          '
+'    Database Functions    '
+'                          '
+''''''''''''''''''''''''''''
+
+Sub GetDBSetting(sName As String) As String
+  
+  Dim Rs As Result
+  
+  Rs = db.Exec("SELECT Value FROM Settings WHERE Name=\"" & sName & "\"")
+  While (Rs.Available)
+    Return rs["Value"]
+  Wend
+  
+  Return Null
+End
+
+Sub AddPen(sColor As String) As Integer
+  
+  Dim Rs As Result
+  
+  If sColor = "none" Then
+    Return -1
+  Endif
+
+  'Check if the colour is already assigned
+  Rs = db.Exec("SELECT Number, Colour FROM Pens WHERE Colour=\"" & sColor & "\"")
+  While (Rs.Available)
+    Return Rs["Number"]
+  Wend
+  
+  'Assign the colour to the next Pen
+  Rs = db.Exec("INSERT INTO Pens (Colour) VALUES (\"" & sColor & "\") RETURNING Number")
+  While (Rs.Available)
+    Select Case Rs["Number"]
+      Case 1
+        PPen1.Background = Val("&h" & Right(sColor, -1))
+      Case 2
+        PPen2.Background = Val("&h" & Right(sColor, -1))
+      Case 3
+        PPen3.Background = Val("&h" & Right(sColor, -1))
+      Case 4
+        PPen4.Background = Val("&h" & Right(sColor, -1))
+      Case 5
+        PPen5.Background = Val("&h" & Right(sColor, -1))
+      Case 6
+        PPen6.Background = Val("&h" & Right(sColor, -1))
+      Case 7
+        PPen7.Background = Val("&h" & Right(sColor, -1))
+      Case 8
+        PPen8.Background = Val("&h" & Right(sColor, -1))
+    End Select
+    Return Rs["Number"]
+  Wend
+End
+
+Sub ExtractPath(sData As String, iPathid As Integer)
+  
+  Dim sMode As String
+  Dim sLocations As New String[]
+  Dim fLocX As New Float[]
+  Dim fLocY As New Float[]
+  Dim fBezX As New Float[]
+  Dim fBezY As New Float[]
+  Dim X As Integer
+  Dim Y As Integer
+  Dim iLastX As Integer
+  Dim iLastY As Integer
+  Dim iStartX As Integer
+  Dim iStartY As Integer
+  Dim Rs As Result
+  Dim iFacets As Integer
+  Dim iSectionCnt As Integer
+  
+  iLastX = 0
+  iLastY = 0
+  iStartX = 0
+  iStartY = 0
+  
+  iSectionCnt = 0
+  
+  While Len(sData) > 0
+    sMode = Left(sData, 1)
+    sData = Right(sData, -1)
+    
+    Select Case sMode
+      Case "M", "L"
+        If sMode = "M" Then
+          Wait 0
+        Endif
+        iSectionCnt += 1
+        
+        For i As Integer = 1 To Len(sData)
+          If Mid(sData, i, 1) > "9" Then 
+            Break 
+          Endif
+        Next
+        sLocations = Split(Left(sData, i - 1), " ")
+        sData = Right(sData, 1 - i)
+        X = Int(Val(sLocations[0]) * iScale)
+        Y = Int(Val(sLocations[1]) * iScale)
+        
+        If iStartX = 0 And iStartY = 0 Then 
+          iStartX = X
+          iStartY = Y
+        Endif
+         
+        If X = iLastX And y = iLastY And CbZeroMoves.Value = True Then 
+          'No movement detected, and Zero Movement Optimization is enabled.
+        Else 
+          'Movement detected or Zero Movement Optimization is not enabled.
+          If sMode = "M" And iSectionCnt > 1 Then
+            'This is actually new subpath within this path.  We need to PenUp, Move, then PenDown.
+            'So lets just make it a new path in the database. First we need to know what Pen we are using.
+            Rs = db.Exec("SELECT Pen FROM Paths WHERE Pathid=" & iPathid)
+            Rs = db.Exec("INSERT INTO Paths (Pen, StartX, StartY, Executed) VALUES (" & Rs["Pen"] & ", " & X & ", " & Y & ", 0) RETURNING Pathid")
+            iPathid = Rs["Pathid"]
+            iStartX = X
+            iStartY = Y
+          Endif
+
+          Rs = db.Exec("INSERT INTO PathData (Pathid, X, Y) VALUES (" & iPathid & ", " & Int(X) & ", " & Int(Y) & ") RETURNING PDataid")
+          iLocCount = Rs["PDataid"]
+          Wait 0
+        Endif 
+        iLastX = X
+        iLastY = Y
+      Case "Q"
+        For i As Integer = 1 To Len(sData)
+          If Mid(sData, i, 1) > "9" Then 
+            Break 
+          Endif
+        Next
+        
+        fLocX.Clear
+        fLocY.Clear
+
+        sLocations = Split(Left(sData, i - 1), " ")
+        For i = 0 To sLocations.Count - 2 Step 2
+          fLocX.Add(Val(sLocations[i]))
+          fLocY.Add(Val(sLocations[i + 1]))
+        Next
+
+        'Determine Number of Facets to use for the curve.  Max facet length will be 200 plotter units (5mm) long
+        iFacets = PathLength(fLocX, fLocY) * iScale / 200
+        
+        fBezX = Bezier(fLocX, iFacets)
+        fBezY = Bezier(fLocY, iFacets)
+        
+        For i = 0 To fBezX.Count - 1
+          X = Int(fBezX[i] * iScale)
+          Y = Int(fBezY[i] * iScale)
+          If X <> iCurX Or Y <> iCurY Then
+            Rs = db.Exec("INSERT INTO PathData (Pathid, X, Y) VALUES (" & iPathid & ", " & X & ", " & Y & ") RETURNING PDataid")
+            iCurX = X
+            iCurY = Y
+            iLocCount = Rs["PDataid"]
+          Endif 
+        Next
+      Case "Z"
+        'sData = Right(sData, -1)
+        Rs = db.Exec("INSERT INTO PathData (Pathid, X, Y) VALUES (" & iPathid & ", " & iStartX & ", " & iStartY & ") RETURNING PDataid")
+        iCurX = iStartX
+        iCurY = iStartY
+        iLocCount = Rs["PDataid"]
+    End Select
+    db.Exec("UPDATE Paths SET StartX=" & iStartX & ", StartY=" & iStartY & " WHERE Pathid=" & iPathid)
+  Wend
+  
+End
+
+
+''''''''''''''''''''''''''''
+'                          '
+'      Math Functions      '
+'                          '
+''''''''''''''''''''''''''''
+
+Sub NChooseI(iN As Integer, iI As Integer) As Integer
+  
+  Dim i As Integer
+  Dim iNFact As Float
+  Dim iIFact As Float
+  Dim iNminusIFact As Float
+  Dim nCi As Integer
+  
+'  'Avoid infinity errors
+'  If (iN = 0) Then
+'    Return 1
+'  Endif
+'  If iI = 0 Then
+'    Return 1
+'  Endif
+'  If iI = 1 Then
+'    Return (iN)
+'  Endif
+'  If iI = (iN - 1) Then
+'    Return (iN)
+'  Endif
+  
+  iNFact = 1
+  For i = iN To 1 Step -1
+    iNFact = iNFact * i
+  Next
+  
+  iIFact = 1
+  For i = iI To 1 Step -1
+    iIFact = iIFact * i
+  Next
+  
+  iNminusIFact = 1
+  For i = (iN - iI) To 1 Step -1
+    iNminusIFact = iNminusIFact * i
+  Next
+  
+  nCi = iNFact / (iIFact * iNminusIFact)
+  
+  Return nCi
+End
+
+Sub Bezier(Pont As Single[], Optional iSteps As Integer = 10) As Single[]
+
+  Dim i As Integer
+  Dim t As Single
+  Dim iIndx As Integer
+  Dim lResult As New Single[]
+  
+  If iSteps < 5 Then
+    iSteps = 5
+  Endif
+  
+  iIndx = 0
+  For t = 0 To 1 Step 1 / iSteps
+    iIndx += 1
+    lResult.Add(0)
+    For i = 0 To Pont.Count - 1
+      lResult[iIndx - 1] += NChooseI(Pont.Count - 1, i) * ((1 - t) ^ (Pont.Count - 1 - i)) * (t ^ i) * Pont[i]
+    Next 
+  Next
+
+  Return lResult
+End
+
+Sub PathLength(fXPoints As Float[], fYPoints As Float[]) As Float
+  
+  Dim fLength As Float
+  
+  If (fXPoints.Count < 2) Or (fXPoints.Count <> fYPoints.Count) Then 
+    Debug "Invalid path points"
+    Return -1
+  Endif
+  
+  For i As Integer = 0 To fXPoints.Count - 2
+    fLength += Sqr((fXPoints[i] - fXPoints[i + 1]) ^ 2 + (fYPoints[i] - fYPoints[i + 1]) ^ 2)
+  Next
+  
+  Return fLength
+  
+End
