@@ -435,6 +435,8 @@ Sub ExtractPath(sData As String, iPathid As Integer)
   Dim fLocY As New Float[]
   Dim fBezX As New Float[]
   Dim fBezY As New Float[]
+  Dim fArcCen As New Float[]
+  Dim fArcPoints As New Float[]
   Dim X As Integer
   Dim Y As Integer
   Dim iLastX As Integer
@@ -457,10 +459,36 @@ Sub ExtractPath(sData As String, iPathid As Integer)
     sData = Right(sData, -1)
     
     Select Case sMode
-      Case "M", "L"
-        If sMode = "M" Then
-          Wait 0
+      Case "A"
+        For i As Integer = 1 To Len(sData)
+          If Mid(sData, i, 1) > "9" Then
+            Break 
+          Endif
+        Next
+        sLocations.Clear
+        sLocations = Split(Left(sData, i - 1), " ")
+        sData = Right(sData, 1 - i)
+        If sLocations[0] = sLocations[1] Then
+          'We are dealing with a circular arc.  We can simplify our calculations
+          fArcCen = ArcCenter((iStartX / iScale), (iStartY / iScale), Val(sLocations[5]), Val(sLocations[6]), Val(sLocations[0]), Val(sLocations[4]))
+          fArcPoints = Arc(fArcCen[0], fArcCen[1], (iStartX / iScale), (iStartY / iScale), Val(sLocations[5]), Val(sLocations[6]), Val(sLocations[0]), Val(sLocations[3]))
+          
+          For i As Integer = 0 To fArcPoints.Count - 2 Step 2
+            X = Int(fArcPoints[i] * iScale)
+            Y = Int(fArcPoints[i + 1] * iScale)
+            If X <> iCurX Or Y <> iCurY Then
+              Rs = db.Exec("INSERT INTO PathData (Pathid, X, Y) VALUES (" & iPathid & ", " & X & ", " & Y & ") RETURNING PDataid")
+              iCurX = X
+              iCurY = Y
+              iLocCount = Rs["PDataid"]
+            Endif 
+          Next
+          
+        Else 
+          'FIXME: Add Eliptical arcs
+          Debug "Eliptical Arc skipped"
         Endif
+      Case "M", "L"
         iSectionCnt += 1
         
         For i As Integer = 1 To Len(sData)
@@ -468,6 +496,7 @@ Sub ExtractPath(sData As String, iPathid As Integer)
             Break 
           Endif
         Next
+        sLocations.Clear
         sLocations = Split(Left(sData, i - 1), " ")
         sData = Right(sData, 1 - i)
         X = Int(Val(sLocations[0]) * iScale)
@@ -629,4 +658,70 @@ Sub PathLength(fXPoints As Float[], fYPoints As Float[]) As Float
   
   Return fLength
   
+End
+
+Sub ArcCenter(fStartX As Float, fStartY As Float, fEndX As Float, fEndY As Float, fRadius As Float, iDirection As Integer) As Float[]
+  
+  Dim fX As Float
+  Dim fY As Float
+  Dim fXPoints As New Float[]
+  Dim fYPoints As New Float[]
+  Dim fDist As Float
+  Dim iDir As Integer
+  
+  fXPoints = [fStartX, fEndX]
+  fYPoints = [fStartY, fEndY]
+  
+  fDist = PathLength(fXPoints, fYPoints)
+  
+  If iDirection = 1 Then
+    iDir = 1
+  Else 
+    iDir = -1
+  Endif
+  
+  'Avoid floating point rounding errors
+  If (2 * fRadius - fDist) < 0 Then
+    fRadius = fDist / 2
+  Endif 
+  
+  fX = (fStartX + fEndX) / 2 + ((fStartY - fEndY) / 2 * Sqr((2 * fRadius / fDist) ^ 2 - 1) * idir)
+  fY = (fStartY + fEndY) / 2 - ((fStartX - fEndX) / 2 * Sqr((2 * fRadius / fDist) ^ 2 - 1) * idir)
+  
+  Return [fX, fY]
+  
+End
+
+Sub Arc(fCenX As Float, fCenY As Float, fStartX As Float, fStartY As Float, fEndX As Float, fEndY As Float, fRadius As Float, iLondDir As Integer) As Float[]
+  
+  Dim fStartAng As Float
+  Dim fEndAng As Float
+  Dim fLenth As Float
+  Dim fFacets As Float
+  Dim fLength As Float
+  Dim fLocations As New Float[]
+  Dim fTemp As Float
+  
+  fStartAng = ATan2(fStartX - fCenX, fStartY - fCenY)
+  fEndAng = ATan2(fEndX - fCenX, fEndY - fCenY)
+  
+  Debug "Starting Angle=" & Str(fStartAng) & "  Ending Angle=" & Str(fEndAng) & "   Difference=" & Str(fStartAng - fEndAng)
+  
+  If Abs(fStartAng - fEndAng) < Pi() Then
+    'Going the long way around
+    'Not sure if we need to do something abou that yet
+    fTemp = fStartAng
+    fStartAng = fEndAng
+    fEndAng = fTemp
+  Endif
+  
+  fLength = 2 * fRadius * (fStartAng - fEndAng)
+  fFacets = fLength * iScale / 80 'Make sure each facet is 4mm long
+  
+  For f As Float = fStartAng To fEndAng Step ((fEndAng - fStartAng) / fFacets)
+    fLocations.Add(Cos(f) * fRadius + fStartX)
+    fLocations.Add(Sin(f) * fRadius + fStartY)
+  Next
+  
+  Return fLocations
 End
