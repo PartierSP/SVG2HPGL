@@ -156,4 +156,7 @@
   { LblTime Label
     MoveScaled(66,17,16,3)
   }
+  { LblPaths Label
+    MoveScaled(66,20,16,3)
+  }
 }

@@ -43,18 +43,9 @@ Public Sub Form_Open()
     Debug "If database is missing, create the database manually with sqlite3 and add a table."
   Endif
   
-  'Dump old data
-  db.Exec("DROP TABLE IF EXISTS Paths")
-  db.Exec("DROP TABLE IF EXISTS PathData")
-  db.Exec("DROP TABLE IF EXISTS Pens")
-  db.Exec("DROP TABLE IF EXISTS Debug")
+  ResetDatabase
   
-  'Create all required tables
-  db.Exec("CREATE TABLE IF NOT EXISTS Settings (Name STRING(10) UNIQUE, Value STRING(20), PRIMARY KEY(Name ASC))")
-  db.Exec("CREATE TABLE IF NOT EXISTS Paths (Pathid INTEGER PRIMARY KEY AUTOINCREMENT, Pen INTEGER, StartX INTEGER, StartY INTEGER, LineType INTEGER, Executed INTEGER)")
-  db.Exec("CREATE TABLE IF NOT EXISTS PathData (PDataid INTEGER PRIMARY KEY AUTOINCREMENT, Pathid INTEGER, X INTEGER, Y INTEGER)")
-  db.Exec("CREATE TABLE IF NOT EXISTS Pens (Number INTEGER PRIMARY KEY AUTOINCREMENT, Colour INTEGER)")
-  db.Exec("CREATE TABLE IF NOT EXISTS Debug (Pathid INTEGER, Data STRING, PRIMARY KEY(Pathid))")
+  BtAnalyze.Enabled = False
   
   'Grab saved settings
   Try CbZeroMoves.Value = Val(GetDBSetting("OptZero"))
@@ -222,6 +213,11 @@ Public Sub BtAnalyze_Click()
   If bCancel = False Then 
     BtGenerate.Enabled = True
   Endif 
+  
+  'Refresh Stats now we are done
+  TmrStatus_Timer()
+
+  BtAnalyze.Enabled = False
   BtCancel.Enabled = False
   TmrStatus.Enabled = False
   
@@ -253,9 +249,12 @@ End
 
 Public Sub TmrStatus_Timer()
 
- 
+  Dim Rs As Result
+  
+  Rs = db.Exec("SELECT COUNT(Executed) AS ExCnt FROM Paths WHERE Executed = 1")
   LblCount.Text = "Points: " & Str(iLocCount)
-  LblTime.Text = "Time: " & Format(Time(Time(Now) - iTime), "nn:ss")
+  LblTime.Text = "Time:   " & Format(Time(Time(Now) - iTime), "nn:ss")
+  LblPaths.Text = "Paths:  " & Str(Rs["ExCnt"])
   TmrStatus.Enabled = True
 
 End
@@ -273,6 +272,8 @@ Public Sub BtGenerate_Click()
   BtAnalyze.Enabled = False
   BtGenerate.Enabled = False
   BtCancel.Enabled = True
+  TmrStatus.Enabled = True
+  iTime = Now
   Wait 0
 
   oFile = Open Left(FileBox1.Value, -3) & "hpgl" For Write Create
@@ -357,9 +358,13 @@ Public Sub BtGenerate_Click()
   
   Close #oFile
   
-  BtAnalyze.Enabled = True
-  BtGenerate.Enabled = True
+  'Refresh Stats now we are done
+  TmrStatus_Timer()
+  
+  BtAnalyze.Enabled = False
+  BtGenerate.Enabled = False
   BtCancel.Enabled = False
+  TmrStatus.Enabled = False
   
 End
 
@@ -375,6 +380,34 @@ End
 '    Database Functions    '
 '                          '
 ''''''''''''''''''''''''''''
+
+Sub ResetDatabase()
+  
+    'Dump old data
+  db.Exec("DROP TABLE IF EXISTS Paths")
+  db.Exec("DROP TABLE IF EXISTS PathData")
+  db.Exec("DROP TABLE IF EXISTS Pens")
+  db.Exec("DROP TABLE IF EXISTS Debug")
+  
+  'Create all required tables
+  db.Exec("CREATE TABLE IF NOT EXISTS Settings (Name STRING(10) UNIQUE, Value STRING(20), PRIMARY KEY(Name ASC))")
+  db.Exec("CREATE TABLE IF NOT EXISTS Paths (Pathid INTEGER PRIMARY KEY AUTOINCREMENT, Pen INTEGER, StartX INTEGER, StartY INTEGER, LineType INTEGER, Executed INTEGER)")
+  db.Exec("CREATE TABLE IF NOT EXISTS PathData (PDataid INTEGER PRIMARY KEY AUTOINCREMENT, Pathid INTEGER, X INTEGER, Y INTEGER)")
+  db.Exec("CREATE TABLE IF NOT EXISTS Pens (Number INTEGER PRIMARY KEY AUTOINCREMENT, Colour INTEGER)")
+  db.Exec("CREATE TABLE IF NOT EXISTS Debug (Pathid INTEGER, Data STRING, PRIMARY KEY(Pathid))")
+  
+  LblCount.Text = "Points: 0"
+  LblTime.Text = "Time:   00:00"
+  LblPaths.Text = "Paths:  0"
+  
+  BtAnalyze.Enabled = True
+  BtGenerate.Enabled = False
+  BtCancel.Enabled = False
+  
+
+  
+End
+
 
 Sub GetDBSetting(sName As String) As String
   
