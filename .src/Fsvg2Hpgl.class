@@ -710,21 +710,22 @@ Sub Arc(fCenX As Float, fCenY As Float, fStartX As Float, fStartY As Float, fEnd
   fStartAng = ATan2(fStartX - fCenX, fStartY - fCenY)
   fEndAng = ATan2(fEndX - fCenX, fEndY - fCenY)
   
-  Debug "Starting Angle=" & Str(fStartAng) & "  Ending Angle=" & Str(fEndAng) & "   Difference=" & Str(fStartAng - fEndAng)
+  Debug "Radius: " & Str(fRadius) & "  Starting Angle=" & Str(fStartAng) & "  Ending Angle=" & Str(fEndAng) & "   Difference=" & Str(fStartAng - fEndAng)
   
   If Abs(fStartAng - fEndAng) < Pi() Then
     'Going the long way around
     'Not sure if we need to do something abou that yet
-    fTemp = fStartAng
-    fStartAng = fEndAng
-    fEndAng = fTemp
+'    fTemp = fStartAng
+'    fStartAng = fEndAng
+'    fEndAng = fTemp
   Endif
   
   fLength = 2 * fRadius * (fStartAng - fEndAng)
   fFacets = fLength * iScale / 80 'Make sure each facet is 4mm long
   
   For f As Float = fStartAng To fEndAng Step ((fEndAng - fStartAng) / fFacets)
-    fLocations.Add(Cos(f) * fRadius + fStartX)
+'    fLocations.Add(Cos(f) * fRadius + fStartX - fRadius) 'FIXME: Why "-fRadius"?  Shouldn't need it. Problem elsewhere?
+    fLocations.Add(fStartX - (Cos(f) * fRadius) - fRadius)
     fLocations.Add(Sin(f) * fRadius + fStartY)
   Next
   
