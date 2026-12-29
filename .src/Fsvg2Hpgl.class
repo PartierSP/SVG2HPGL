@@ -13,6 +13,7 @@ Private iCurY As Integer
 Private iPenState As Integer '0 = Up
                              '1 = Down
 Private iPen As Integer
+Private iDefaultPen As Integer
 Private iScale As Integer
 Private iWidth As Integer
 Private iHeight As Integer
@@ -129,6 +130,8 @@ Public Sub BtAnalyze_Click()
   bCancel = False
   iTime = Time
   
+  iDefaultPen = 0
+  
   Do While True
     Try sFile.Read()
     If sFile.Eof Or bCancel = True Then 
@@ -185,6 +188,7 @@ Public Sub BtAnalyze_Click()
               i = AddPen(sAttribute)
               If i <> -1 Then 
                 iPen = i
+                iDefaultPen = i
               Endif
           End Select
         Next
@@ -194,6 +198,7 @@ Public Sub BtAnalyze_Click()
           iScale = iHeight / (fViewBox[3] - fViewBox[1]) + 0.5
         Endif
       Case "path"
+        iPen = iDefaultPen
         For Each sAttribute In sFile.Node.Attributes
           sAttName = sFile.Node.Name
           Select Case sAttName
